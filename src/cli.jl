@@ -2,7 +2,7 @@ const CLI_USAGE = """
 usage: julia --project=<FPmesh> <FPmesh>/bin/cmesh.jl AIRFOIL OUTPUT [options]
 
   AIRFOIL          coordinate file (plain, Selig or Lednicer), or nacaXXXX for a NACA 4-digit section
-  OUTPUT           Plot3D grid file (ASCII, 2-D)
+  OUTPUT           output file (Plot3D grid or unstructured mesh prefix)
 
 The airfoil is normalized (LE at the origin, unit chord) and repaneled. Options (the `cmesh` defaults if omitted):
   --panels N       surface points of the repaneled airfoil (default 161; 0 keeps the points as read)
@@ -12,6 +12,7 @@ The airfoil is normalized (LE at the origin, unit chord) and repaneled. Options 
   --te-smooth N  --te-window N  --te-close C
                    `cmesh` keywords
   --single-block   Plot3D file without the block-count line
+  --unstructured   write unstructured mesh format (fort.2, fort.3, fort.5) instead of Plot3D
 """
 
 const _CLI_INT = (:nwake, :nj, :te_smooth, :te_window)
@@ -35,12 +36,14 @@ function main(args::AbstractVector{<:AbstractString})
         return nothing
     end
     pos = String[]; kw = Dict{Symbol,Any}()
-    panels = 161; alpha = nothing; multiblock = true
+    panels = 161; alpha = nothing; multiblock = true; unstructured = false
     k = 1
     while k <= length(args)
         a = args[k]
         if a == "--single-block"
             multiblock = false
+        elseif a == "--unstructured"
+            unstructured = true
         elseif startswith(a, "--")
             k < length(args) || throw(ArgumentError("option $a needs a value\n\n$CLI_USAGE"))
             key = Symbol(replace(a[3:end], "-" => "_")); v = args[k+1]; k += 1
@@ -72,11 +75,19 @@ function main(args::AbstractVector{<:AbstractString})
     end
     t = @elapsed m = cmesh(af; kw...)
     q = mesh_quality(m)
-    write_plot3d(out, m; multiblock=multiblock)
+    if unstructured
+        write_unstructured_mesh(out, m)
+    else
+        write_plot3d(out, m; multiblock=multiblock)
+    end
     wake = alpha === nothing ? "straight wake" : "potential-flow wake at alpha = $alpha deg"
     println("$(raw.name): $(length(af)) surface points, TE thickness $(round(m.te_gap; sigdigits=3)), $wake")
     println("C-mesh $(m.ni) x $(m.nj) cells ($(m.nb) wall panels, $(m.nw) wake cells per side) in $(round(t; digits=2)) s: ",
             "$(q.n_bad) non-positive cells, max skew $(round(q.max_skew_deg; digits=1)) deg, max stretch $(round(q.max_stretch; digits=2))")
-    println("wrote $out")
+    if unstructured
+        println("wrote $(out).2, $(out).3, $(out).5")
+    else
+        println("wrote $out")
+    end
     return m
 end
