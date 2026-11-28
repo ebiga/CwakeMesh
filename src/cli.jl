@@ -2,7 +2,7 @@ const CLI_USAGE = """
 usage: julia --project=<FPmesh> <FPmesh>/bin/cmesh.jl AIRFOIL OUTPUT [options]
 
   AIRFOIL          coordinate file (plain, Selig or Lednicer), or nacaXXXX for a NACA 4-digit section
-  OUTPUT           output file (Plot3D grid or unstructured mesh prefix)
+  OUTPUT           output file (Plot3D grid, unstructured mesh prefix, or VTK filename)
 
 The airfoil is normalized (LE at the origin, unit chord) and repaneled. Options (the `cmesh` defaults if omitted):
   --panels N       surface points of the repaneled airfoil (default 161; 0 keeps the points as read)
@@ -13,6 +13,7 @@ The airfoil is normalized (LE at the origin, unit chord) and repaneled. Options 
                    `cmesh` keywords
   --single-block   Plot3D file without the block-count line
   --unstructured   write unstructured mesh format (fort.2, fort.3, fort.5) instead of Plot3D
+  --paraview       write VTK format for ParaView visualization
 """
 
 const _CLI_INT = (:nwake, :nj, :te_smooth, :te_window)
@@ -36,7 +37,7 @@ function main(args::AbstractVector{<:AbstractString})
         return nothing
     end
     pos = String[]; kw = Dict{Symbol,Any}()
-    panels = 161; alpha = nothing; multiblock = true; unstructured = false
+    panels = 161; alpha = nothing; multiblock = true; unstructured = false; paraview = false
     k = 1
     while k <= length(args)
         a = args[k]
@@ -44,6 +45,8 @@ function main(args::AbstractVector{<:AbstractString})
             multiblock = false
         elseif a == "--unstructured"
             unstructured = true
+        elseif a == "--paraview"
+            paraview = true
         elseif startswith(a, "--")
             k < length(args) || throw(ArgumentError("option $a needs a value\n\n$CLI_USAGE"))
             key = Symbol(replace(a[3:end], "-" => "_")); v = args[k+1]; k += 1
@@ -77,6 +80,8 @@ function main(args::AbstractVector{<:AbstractString})
     q = mesh_quality(m)
     if unstructured
         write_unstructured_mesh(out, m)
+    elseif paraview
+        write_paraview_vtk("$out.vtk", m)
     else
         write_plot3d(out, m; multiblock=multiblock)
     end
