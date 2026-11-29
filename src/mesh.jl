@@ -86,8 +86,44 @@ function redistribute!(x::Vector{Float64}, y::Vector{Float64}, frac::Vector{Floa
 end
 
 """
+    smooth_spacing!(x, y, a, b, npass)
+
+Smooth the node spacing along the polyline: nodes `a+1 .. b-1` move along it (`npass` Jacobi passes, relaxation 1/2)
+so that the ratio of their two adjacent spacings becomes the geometric mean of the ratios at the two neighbouring
+nodes. A geometric spacing is unchanged and nodes outside `a+1 .. b-1` do not move; a local dip in the spacing (lines
+converging) is filled from its neighbours.
+"""
+function smooth_spacing!(x::Vector{Float64}, y::Vector{Float64}, a::Int, b::Int, npass::Int)
+    n = length(x)
+    a = max(a, 2); b = min(b, n - 1)
+    (npass < 1 || b - a < 2) && return
+    lo, hi = a - 1, b + 1
+    s = arclength(view(x, lo:hi), view(y, lo:hi))
+    sn = copy(s)
+    for _ in 1:npass
+        so = copy(sn)
+        d(m) = so[m+1] - so[m]                                 # spacing between local nodes m and m+1
+        for i in a+1:b-1
+            k = i - lo + 1                                     # local index of node i
+            rho = sqrt(d(k - 2) / d(k - 1) * d(k) / d(k + 1))  # target d(k-1)/d(k)
+            snew = so[k-1] + (so[k+1] - so[k-1]) * rho / (1 + rho)
+            sn[k] = 0.5 * (so[k] + snew)
+        end
+    end
+    xo = x[lo:hi]; yo = y[lo:hi]
+    for i in a+1:b-1
+        t = sn[i-lo+1]
+        k = clamp(searchsortedlast(s, t), 1, length(s) - 1)
+        f = (t - s[k]) / (s[k+1] - s[k])
+        x[i] = xo[k] + f * (xo[k+1] - xo[k])
+        y[i] = yo[k] + f * (yo[k+1] - yo[k])
+    end
+end
+
+"""
     cmesh(af; nwake=50, radius=20.0, xwake=nothing, h0=1e-3, growth=1.15, nj=nothing,
-          smooth=0.1, slide=1.2, te_smooth=12, te_window=10, wake=nothing, te_close=2.5)
+          smooth=0.1, slide=1.2, te_smooth=12, te_window=10, te_spacing=10, te_spacing_from=0.01,
+          wake=nothing, te_close=2.5)
 
 Build a C-mesh around the paneled airfoil `af` given in Selig order by hyperbolic
 (normal) marching away from the body/wake line. The wall is the airfoil as given.
@@ -104,6 +140,12 @@ smoothly over `te_close * h`. The dead-air region behind the base is thus a wake
 
 * `te_smooth`, `te_window` passes and half-width (nodes) of the smoothing of the marching normals
             around the two TE nodes (fans the grid lines out so they do not converge there).
+* `te_spacing` passes of the smoothing of the log node spacing along each marched front over the same `te_window`
+            around the two TE lines (`smooth_spacing!`): the lines leaving the wall near the TE and the first wake
+            lines still converge above and below the TE, which this keeps from pinching the streamwise cell size.
+* `te_spacing_from` distance from the wall (chords) of the first front so smoothed: the cells next to the wall keep
+            the wall spacing (smoothing them changed the viscous lift loss of the FPfoil solver on coarse meshes by
+            about 1 %).
 * `h0`      first-cell height normal to the wall (chords).
 * `growth`  geometric growth ratio of the cell height away from the wall.
 * `radius`  approximate far-field distance (chords). The number of layers follows from `h0`,
@@ -119,7 +161,7 @@ smoothly over `te_close * h`. The dead-air region behind the base is thus a wake
 """
 function cmesh(af::Airfoil; nwake::Int=50, radius::Real=20.0, xwake=nothing, h0::Real=1e-3,
                growth::Real=1.15, nj=nothing, smooth::Real=0.1, slide::Real=1.2, te_smooth::Int=12,
-               te_window::Int=10, wake=nothing, te_close::Real=2.5)
+               te_window::Int=10, te_spacing::Int=10, te_spacing_from::Real=0.01, wake=nothing, te_close::Real=2.5)
     xs = reverse(af.x); ys = reverse(af.y)      # lower TE -> LE -> upper TE
     gx = xs[end] - xs[1]; gy = ys[end] - ys[1]  # TE gap vector, lower to upper corner
     xte = 0.5 * (xs[1] + xs[end]); yte = 0.5 * (ys[1] + ys[end])
@@ -225,6 +267,11 @@ function cmesh(af::Airfoil; nwake::Int=50, radius::Real=20.0, xwake=nothing, h0:
         s1 = arclength(fx, fy)
         frac1 = s1 ./ s1[end]
         redistribute!(fx, fy, frac1 .+ dw .* (target .- frac1))
+        if sum(view(h, 1:j)) >= te_spacing_from
+            for apex in (nwake + 1, nwake + nb + 1)
+                smooth_spacing!(fx, fy, max(apex - te_window, 1), min(apex + te_window, ni + 1), te_spacing)
+            end
+        end
         x[:, j+1] = fx; y[:, j+1] = fy
     end
     return CMesh(x, y, ni, nj, nwake, nb, wgap[1], wgap)

@@ -6,12 +6,19 @@ standard library.
 
 * **Airfoil**: plain, labeled (Selig) and Lednicer coordinate files (`read_airfoil`), NACA 4-digit sections
   (`naca4`), LE moved to the origin and chord scaled to 1 (`normalize`), curvature-based repaneling (`panel`, after
-  XFoil `PANGEN`; splines after XFoil `spline.f`).
+  XFoil `PANGEN`; splines after XFoil `spline.f`) with geometric clustering toward the TE (`dste`, `te_ratio`) in
+  place of XFoil's artificial TE curvature, and the curvature within one mean panel of the TE ignored (the last
+  tabulated points of RAE 2822 make a spike there larger than at the LE).
 * **C-mesh** (`cmesh`): hyperbolic (normal) marching from the airfoil and wake line. First-cell height `h0` and
   geometric `growth` are inputs; the layer count follows from `radius` unless `nj` is given. Front smoothing prevents
   folds, nodes relax toward a uniform far-field distribution, and the grid lines fan out around the TE instead of
   converging there. The mesh is orthogonal at the wall and has no negative cells; the far boundary is about 10 %
-  inside `radius` because of the front smoothing.
+  inside `radius` because of the front smoothing. The streamwise cell size is continuous through the TE and across the
+  grid lines leaving it: the TE panel is about 0.2 mean panel lengths and its neighbours grow geometrically, the first
+  wake cell matches it, and the node spacing along each marched front is smoothed around the two TE lines
+  (`te_spacing`, from `te_spacing_from` = 0.01 chord off the wall), where the lines leaving the wall and the wake
+  converge. On the 121-node RAE 2822 and OAT15A meshes adjacent cells around the TE differ in streamwise length by at
+  most 1.39 (before: 94 and 52, with a TE panel about 0.25 times its neighbour).
 * **Trailing edge**: a sharp TE has a single TE node and coincident wake lines. A blunt TE keeps its thickness and its
   base is open: the two wake lines leave the TE corners and run parallel to the wake centerline, one TE thickness
   apart (`CMesh.te_gap`, `CMesh.wgap`), down to the outflow plane. If the base is not normal to the wake, the stagger
@@ -68,10 +75,12 @@ exactly). `write_plot3d(path, m; multiblock=false)` or `--single-block` leaves o
 
 ## Relation to FPfoil
 
-`src/spline.jl`, `src/airfoil.jl`, `src/mesh.jl` and `potential_wake` are FPfoil's, and give bit-identical meshes for
-the same inputs. Removed, as they belong to the solver: `cmesh(...; wake_walls)` / `CMesh.walls` (the near-wake
-stretch the Euler grid turns into slip walls) and `Airfoil.te_gap` (the boundary-layer wake gap, always 0). Wake
-placement on the Euler or viscous flow (`adapt_wake`, `relax_wake`) needs the flow solver and stays in FPfoil, which
-keeps its own copy of the mesh generator and does not depend on FPmesh.
+`src/spline.jl`, `src/airfoil.jl`, `src/mesh.jl` and `potential_wake` are FPfoil's (`main`), with the geometric TE
+paneling of `panel` (`dste`, `te_ratio`; `cterat` and `rdste` removed) and the spacing smoothing behind the TE in
+`cmesh` (`te_spacing`, `te_spacing_from`) taken from FPfoil commit 5ad9d2b (branch `ar303-validation`), so meshes are
+no longer bit-identical to FPfoil `main`. Removed, as they belong to the solver: `cmesh(...; wake_walls)` /
+`CMesh.walls` (the near-wake stretch the Euler grid turns into slip walls) and `Airfoil.te_gap` (the boundary-layer
+wake gap, always 0). Wake placement on the Euler or viscous flow (`adapt_wake`, `relax_wake`) needs the flow solver
+and stays in FPfoil, which keeps its own copy of the mesh generator and does not depend on FPmesh.
 
 The sample coordinates in `data/` are copied from FPfoil's data folder.

@@ -168,14 +168,16 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    panel(af; n=161, cvpar=1.0, cterat=0.15, rdste=0.667)
+    panel(af; n=161, cvpar=1.0, dste=0.17, te_ratio=1.28)
 
 Redistribute the airfoil onto `n` surface nodes. As in XFoil, node density follows
-`1 + 6*cvpar*k(s)` where `k` is the smoothed curvature normalised by its maximum, with an
-artificial curvature `cterat*(average LE curvature)` at the TE to bunch points there.
-`rdste` sets the TE panel length relative to the neighbouring one.
+`1 + 6*cvpar*k(s)` where `k` is the smoothed curvature normalised by its maximum. The curvature within one mean panel
+length of each TE is ignored (it is not resolved by the panels; e.g. the last tabulated points of the RAE 2822 make a
+curvature spike there larger than at the LE). The TE clustering is geometric: the TE panel is `dste` times the mean
+panel length and the panels grow away from the TE by at most `te_ratio` until they meet the curvature distribution
+(the density is the larger of the two), so there is no jump in panel length at the TE.
 """
-function panel(af::Airfoil; n::Int=161, cvpar::Real=1.0, cterat::Real=0.15, rdste::Real=0.667)
+function panel(af::Airfoil; n::Int=161, cvpar::Real=1.0, dste::Real=0.17, te_ratio::Real=1.28)
     c = CurveSpline(af.x, af.y)
     nb = length(c.s)
     sbref = 0.5 * (c.s[end] - c.s[1])
@@ -202,8 +204,11 @@ function panel(af::Airfoil; n::Int=161, cvpar::Real=1.0, cterat::Real=0.15, rdst
         end
         kap[i] = abs(curvature(c, clamp(sevl, c.s[1], c.s[end]))) * sbref
     end
-    cvte = cvavg * cterat
-    kap[1] = cvte; kap[end] = cvte
+    # ignore the curvature within one mean panel length of each TE (held at its value there)
+    dmean = 2sbref / (n - 1)
+    dte = [min(s - sf[1], sf[end] - s) for s in sf]
+    i1 = findfirst(>=(dmean), sf .- sf[1]); i2 = findlast(>=(dmean), sf[end] .- sf)
+    kap[1:i1-1] .= kap[i1]; kap[i2+1:end] .= kap[i2]
 
     # smooth: (1 - L^2 d2/ds2) k = kap, ends fixed
     smool = max(1.0 / max(cvavg, 20.0), 0.25 / (n / 2))
@@ -224,21 +229,24 @@ function panel(af::Airfoil; n::Int=161, cvpar::Real=1.0, cterat::Real=0.15, rdst
     end
     ksm ./= maximum(ksm)
 
-    cc = 6.0 * cvpar
-    dens = 1.0 .+ cc .* ksm
+    # density: the larger of the scaled curvature density and the geometric TE clustering 1/(hte + (te_ratio-1)*d),
+    # the scale chosen (bisection) so that the density integrates to n-1 panels
+    dcurv = 1.0 .+ 6.0 * cvpar .* ksm
+    dtec = 1.0 ./ (dste * dmean .+ (te_ratio - 1.0) .* dte)
+    integ(d) = sum(0.5 * (d[i] + d[i-1]) * (sf[i] - sf[i-1]) for i in 2:m)
+    integ(dtec) < n - 1 || error("panel: TE clustering (dste=$dste, te_ratio=$te_ratio) needs more than $n nodes")
+    lo, hi = 0.0, (n - 1) / integ(dcurv)
+    for _ in 1:100
+        k = 0.5 * (lo + hi)
+        integ(max.(k .* dcurv, dtec)) < n - 1 ? (lo = k) : (hi = k)
+    end
+    dens = max.(0.5 * (lo + hi) .* dcurv, dtec)
     cum = zeros(m)
     for i in 2:m
         cum[i] = cum[i-1] + 0.5 * (dens[i] + dens[i-1]) * (sf[i] - sf[i-1])
     end
     cum ./= cum[end]
-
-    rtf = (rdste - 1.0) * 2.0 + 1.0
-    tpar = zeros(n)
-    den = (n - 3) + 2rtf
-    for i in 2:n-1
-        tpar[i] = (i - 2 + rtf) / den
-    end
-    tpar[n] = 1.0
+    tpar = collect(range(0.0, 1.0; length=n))
 
     snew = zeros(n)
     for i in 1:n

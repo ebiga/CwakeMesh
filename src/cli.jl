@@ -9,13 +9,13 @@ The airfoil is normalized (LE at the origin, unit chord) and repaneled. Options 
   --alpha DEG      wake on the dividing streamline of the potential flow at this angle of attack (`potential_wake`);
                    default: straight wake along +x
   --nwake N  --radius R  --h0 H  --growth G  --nj N  --xwake X  --smooth S  --slide Q
-  --te-smooth N  --te-window N  --te-close C
+  --te-smooth N  --te-window N  --te-spacing N  --te-spacing-from D  --te-close C
                    `cmesh` keywords
   --single-block   Plot3D file without the block-count line
 """
 
-const _CLI_INT = (:nwake, :nj, :te_smooth, :te_window)
-const _CLI_REAL = (:radius, :h0, :growth, :xwake, :smooth, :slide, :te_close)
+const _CLI_INT = (:nwake, :nj, :te_smooth, :te_window, :te_spacing)
+const _CLI_REAL = (:radius, :h0, :growth, :xwake, :smooth, :slide, :te_spacing_from, :te_close)
 
 function _cli_parse(T, opt, v)
     x = tryparse(T, v)

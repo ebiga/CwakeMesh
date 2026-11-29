@@ -21,6 +21,12 @@ const DATA = joinpath(@__DIR__, "..", "data")
     imin = argmin(pa.x)
     @test ds[imin] < 0.3 * maximum(ds)    # LE bunching
     @test ds[1] < ds[2] && ds[end] < ds[end-1]   # TE bunching
+    # geometric TE clustering: no jump in panel length at the TE (RAE 2822: its TE curvature spike is ignored)
+    for p in (pa, panel(normalize(read_airfoil(joinpath(DATA, "rae2822.dat"))); n=121))
+        d = hypot.(diff(p.x), diff(p.y))
+        @test maximum(max(d[i+1] / d[i], d[end-i] / d[end-i+1]) for i in 1:10) < 1.4
+        @test 0.15 < d[1] / (sum(d) / length(d)) < 0.25
+    end
 
     for f in ("e387.dat", "la203.dat", "dae11.dat", "rae2822.dat")
         a = read_airfoil(joinpath(DATA, f))
@@ -61,10 +67,26 @@ end
     @test (mr.x[mr.nw+1, 1], mr.y[mr.nw+1, 1]) == (mr.x[mr.nw+mr.nb+1, 1], mr.y[mr.nw+mr.nb+1, 1])
     @test mr.x[1:mr.nw+1, 1] == reverse(mr.x[mr.nw+mr.nb+1:end, 1]) && mr.y[1:mr.nw+1, 1] == reverse(mr.y[mr.nw+mr.nb+1:end, 1])
 
+    # the streamwise cell size is continuous through the TE and across the grid lines leaving it (te_spacing)
+    function te_cell_ratio(mm)
+        r = 1.0
+        for apex in (mm.nw + 1, mm.nw + mm.nb + 1), j in 1:mm.nj+1, i in max(apex - 20, 1):min(apex + 20, mm.ni - 1)
+            a = hypot(mm.x[i+1, j] - mm.x[i, j], mm.y[i+1, j] - mm.y[i, j])
+            b = hypot(mm.x[i+2, j] - mm.x[i+1, j], mm.y[i+2, j] - mm.y[i+1, j])
+            r = max(r, a / b, b / a)
+        end
+        return r
+    end
+    @test te_cell_ratio(mr) < 1.6
+    sx = [0.0; cumsum(1.2 .^ (0:9))]; sy = zeros(11)
+    FPmesh.smooth_spacing!(sx, sy, 1, 11, 10)
+    @test sx ≈ [0.0; cumsum(1.2 .^ (0:9))] && sy == zeros(11)   # a geometric spacing is unchanged
+
     # cambered sections from the data folder: E387 (sharp TE) and OAT15A (blunt TE)
     for (f, n) in (("e387.dat", 101), ("oat15a.dat", 121))
         a = panel(normalize(read_airfoil(joinpath(DATA, f))); n=n)
-        @test mesh_quality(cmesh(a; nwake=20, radius=15.0, h0=2e-3, growth=1.2)).n_bad == 0
+        mc = cmesh(a; nwake=20, radius=15.0, h0=2e-3, growth=1.2)
+        @test mesh_quality(mc).n_bad == 0 && te_cell_ratio(mc) < 1.6
     end
 end
 
