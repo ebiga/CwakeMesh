@@ -11,10 +11,12 @@ include("airfoil.jl")
 include("mesh.jl")
 include("potential_wake.jl")
 include("plot3d.jl")
+include("unstructured.jl")
+include("paraview.jl")
 include("cli.jl")
 
 export Airfoil, read_airfoil, naca4, normalize, panel, CurveSpline, find_le
 export CMesh, cmesh, mesh_quality, cell_areas, wake_centerline
-export potential_wake, write_plot3d
+export potential_wake, write_plot3d, write_unstructured_mesh, write_paraview_vtk
 
 end
